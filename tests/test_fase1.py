@@ -1,12 +1,15 @@
 """Fase 1: esquema DEPT/EMP en MongoDB, carga, validación e informes Q1-Q11."""
 
 from datetime import datetime
+from typing import Any
 
 import pytest
 from conftest import SRC, TEST_URI
+from pymongo import MongoClient
 from pymongo.errors import WriteError
 
 import fase1_emp_dept as f1
+from documentos import BD
 
 EMPNOS = {fila[0] for fila in f1.EMPS_RAW}
 DEPTNOS = {d['_id'] for d in f1.DEPTS}
@@ -15,11 +18,11 @@ DEPTNOS = {d['_id'] for d in f1.DEPTS}
 # ---------------------------------------------------------------------------
 # Datos y utilidades (sin servidor)
 # ---------------------------------------------------------------------------
-def test_d_convierte_fechas_iso():
+def test_d_convierte_fechas_iso() -> None:
     assert f1.d('1981-11-17') == datetime(1981, 11, 17)
 
 
-def test_documento_emp_omite_los_atributos_ausentes():
+def test_documento_emp_omite_los_atributos_ausentes() -> None:
     rey = f1.documento_emp(7839, 'KING', 'PRESIDENT', None, '1981-11-17', 5000, None, 10)
     assert rey == {
         '_id': 7839,
@@ -34,7 +37,7 @@ def test_documento_emp_omite_los_atributos_ausentes():
     assert vendedor['mgr'] == 7698
 
 
-def test_los_datos_de_prueba_son_coherentes():
+def test_los_datos_de_prueba_son_coherentes() -> None:
     assert len(EMPNOS) == len(f1.EMPS_RAW) == 18
     for _, _, _, mgr, _, _, _, deptno in f1.EMPS_RAW:
         assert mgr is None or mgr in EMPNOS
@@ -51,24 +54,24 @@ def test_los_datos_de_prueba_son_coherentes():
         (f1.EMP_SCHEMA, ['_id', 'ename', 'job', 'hiredate', 'sal']),
     ],
 )
-def test_esquemas_estrictos(esquema, requeridos):
+def test_esquemas_estrictos(esquema: dict[str, Any], requeridos: list[str]) -> None:
     regla = esquema['$jsonSchema']
     assert regla['required'] == requeridos
     assert regla['additionalProperties'] is False
     assert set(requeridos) <= set(regla['properties'])
 
 
-def test_tabla_alinea_las_columnas(capsys):
+def test_tabla_alinea_las_columnas(capsys: pytest.CaptureFixture[str]) -> None:
     f1.tabla([{'a': 1, 'b': 'xyz'}, {'a': 22}], ['a', 'b'])
     assert capsys.readouterr().out.splitlines() == ['a   b  ', '--  ---', '1   xyz', '22     ', '']
 
 
-def test_titulo_enmarca_el_texto(capsys):
+def test_titulo_enmarca_el_texto(capsys: pytest.CaptureFixture[str]) -> None:
     f1.titulo('Q0')
     assert capsys.readouterr().out == '=' * 78 + '\nQ0\n' + '=' * 78 + '\n'
 
 
-def test_concatenar_usa_reduce():
+def test_concatenar_usa_reduce() -> None:
     expr = f1.concatenar('$x')['$reduce']
     assert expr['input'] == '$x'
     assert expr['initialValue'] == ''
@@ -78,18 +81,20 @@ def test_concatenar_usa_reduce():
 # Contra un servidor MongoDB
 # ---------------------------------------------------------------------------
 @pytest.fixture
-def empresa(db_temporal):
+def empresa(db_temporal: BD) -> BD:
     f1.crear_colecciones(db_temporal)
     f1.cargar_datos(db_temporal)
     return db_temporal
 
 
 @pytest.mark.mongo
-def test_carga_y_validacion(empresa):
+def test_carga_y_validacion(empresa: BD) -> None:
     assert empresa.dept.count_documents({}) == 5
     assert empresa.emp.count_documents({}) == 18
     assert {'deptno_1', 'mgr_1', 'job_1'} <= set(empresa.emp.index_information())
-    mensaje, detalle = f1.prueba_validacion(empresa)
+    rechazo = f1.prueba_validacion(empresa)
+    assert rechazo is not None
+    mensaje, detalle = rechazo
     assert mensaje == 'Document failed validation'
     assert "propiedad 'sal'" in detalle
     assert empresa.emp.count_documents({'_id': 9999}) == 0
@@ -118,21 +123,21 @@ def test_carga_y_validacion(empresa):
         {'_id': '4', 'ename': 'X', 'job': 'CLERK', 'hiredate': datetime(2020, 1, 1), 'sal': 1},
     ],
 )
-def test_el_esquema_rechaza_documentos_invalidos(empresa, documento):
+def test_el_esquema_rechaza_documentos_invalidos(empresa: BD, documento: dict[str, Any]) -> None:
     with pytest.raises(WriteError):
         empresa.emp.insert_one(documento)
 
 
 @pytest.mark.mongo
-def test_sin_referencias_huerfanas(empresa):
+def test_sin_referencias_huerfanas(empresa: BD) -> None:
     assert f1.referencias_huerfanas(empresa) == ([], [])
     huerfano = f1.documento_emp(1, 'X', 'CLERK', 2, '2020-01-01', 1, None, 99)
-    empresa.emp.insert_one(huerfano)
+    f1.empleados(empresa).insert_one(huerfano)
     assert f1.referencias_huerfanas(empresa) == ([1], [1])
 
 
 @pytest.mark.mongo
-def test_q1_une_cada_empleado_con_su_departamento(empresa):
+def test_q1_une_cada_empleado_con_su_departamento(empresa: BD) -> None:
     filas = f1.q1(empresa)
     assert len(filas) == 18
     lopez = next(f for f in filas if f['ename'] == 'LOPEZ')
@@ -141,7 +146,7 @@ def test_q1_une_cada_empleado_con_su_departamento(empresa):
 
 
 @pytest.mark.mongo
-def test_q2_incluye_los_departamentos_vacios(empresa):
+def test_q2_incluye_los_departamentos_vacios(empresa: BD) -> None:
     filas = {f['dname']: f for f in f1.q2(empresa)}
     assert filas['OPERATIONS']['n_emp'] == 0
     assert filas['OPERATIONS']['sal_medio'] == 0
@@ -150,7 +155,7 @@ def test_q2_incluye_los_departamentos_vacios(empresa):
 
 
 @pytest.mark.mongo
-def test_q3_y_q4_resuelven_la_relacion_reflexiva(empresa):
+def test_q3_y_q4_resuelven_la_relacion_reflexiva(empresa: BD) -> None:
     jefes = {f['ename']: f['jefe'] for f in f1.q3(empresa)}
     assert jefes['KING'] == '(ninguno)'
     assert jefes['BLAKE'] == 'KING'
@@ -160,7 +165,7 @@ def test_q3_y_q4_resuelven_la_relacion_reflexiva(empresa):
 
 
 @pytest.mark.mongo
-def test_q5_recorre_toda_la_jerarquia(empresa):
+def test_q5_recorre_toda_la_jerarquia(empresa: BD) -> None:
     equipo = f1.q5(empresa)
     assert [(f['nivel'], f['ename']) for f in equipo] == [
         (1, 'FORD'),
@@ -171,12 +176,12 @@ def test_q5_recorre_toda_la_jerarquia(empresa):
 
 
 @pytest.mark.mongo
-def test_q6_sube_hasta_el_presidente(empresa):
+def test_q6_sube_hasta_el_presidente(empresa: BD) -> None:
     assert [f['ename'] for f in f1.q6(empresa)] == ['SCOTT', 'JONES', 'KING']
 
 
 @pytest.mark.mongo
-def test_q7_q8_q9(empresa):
+def test_q7_q8_q9(empresa: BD) -> None:
     assert {f['ename'] for f in f1.q7(empresa)} == {'SCOTT', 'FORD'}
     totales = {f['ename']: f['total'] for f in f1.q8(empresa)}
     assert totales == {'MARTIN': 2650, 'WARD': 1750, 'ALLEN': 1900, 'TURNER': 1500}
@@ -186,7 +191,7 @@ def test_q7_q8_q9(empresa):
 
 
 @pytest.mark.mongo
-def test_q10_y_q11(empresa):
+def test_q10_y_q11(empresa: BD) -> None:
     assert f1.q10(empresa) == (['LOPEZ'], ['KING'], ['OPERATIONS'])
     modificados, filas = f1.q11(empresa)
     assert modificados == 2
@@ -194,12 +199,14 @@ def test_q10_y_q11(empresa):
 
 
 @pytest.mark.mongo
-def test_la_busqueda_por_departamento_usa_el_indice(empresa):
+def test_la_busqueda_por_departamento_usa_el_indice(empresa: BD) -> None:
     assert f1.etapa_indice(empresa, {'deptno': 30}) == ('IXSCAN', 'deptno_1')
 
 
 @pytest.mark.mongo
-def test_main_reproduce_la_salida_entregada(mongo_client, capsys):
+def test_main_reproduce_la_salida_entregada(
+    mongo_client: MongoClient[dict[str, Any]], capsys: pytest.CaptureFixture[str]
+) -> None:
     nombre = 'molecula_test_empresa'
     try:
         f1.main(TEST_URI, nombre)

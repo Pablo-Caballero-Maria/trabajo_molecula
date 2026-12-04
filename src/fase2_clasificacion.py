@@ -13,13 +13,16 @@ import json
 import os
 import warnings
 from time import time
+from typing import Any, Self
 
 import numpy as np
 import optuna
 import pandas as pd
 import plotly.graph_objects as go
 import pymongo
+from numpy.typing import ArrayLike
 from plotly.subplots import make_subplots
+from pymongo import MongoClient
 from sklearn.base import clone
 from sklearn.ensemble import ExtraTreesClassifier, RandomForestClassifier
 from sklearn.linear_model import LogisticRegression
@@ -42,6 +45,7 @@ from sklearn.svm import SVC
 from sklearn.utils.class_weight import compute_sample_weight
 
 from documentos import moleculas
+from tipos import Clasificador, Folds, Matriz, Vector
 
 warnings.filterwarnings('ignore')
 optuna.logging.set_verbosity(optuna.logging.WARNING)
@@ -58,11 +62,11 @@ class MLPBalanceada(MLPClassifier):
     la misma ponderacion que usan el resto de modelos.
     """
 
-    def fit(self, X, y):
+    def fit(self, X: Matriz, y: Vector) -> Self:
         return super().fit(X, y, sample_weight=compute_sample_weight('balanced', y))
 
 
-def cargar_dataset(client, db_name):
+def cargar_dataset(client: MongoClient[dict[str, Any]], db_name: str) -> tuple[pd.DataFrame, int]:
     """Matriz binaria n x p de fingerprints; se eliminan las columnas todo '0'."""
     cur = moleculas(client[db_name]).find({}, {'_id': 1, 'class': 1, 'mfp.bits': 1})
     ids, filas, y = [], [], []
@@ -80,22 +84,23 @@ def cargar_dataset(client, db_name):
     return df, n_antes
 
 
-def particion_holdout(X, y):
+def particion_holdout(X: Matriz, y: Vector) -> tuple[Matriz, Matriz, Vector, Vector]:
     """Particion 80/20 estratificada de CDS29 (X_tr, X_te, y_tr, y_te).
 
     Los scripts de ruido/outliers y de SHAP la reutilizan para trabajar con las mismas
     moleculas de entrenamiento y de test que el ajuste con Optuna.
     """
-    return train_test_split(X, y, test_size=0.2, stratify=y, random_state=SEED)
+    X_tr, X_te, y_tr, y_te = train_test_split(X, y, test_size=0.2, stratify=y, random_state=SEED)
+    return X_tr, X_te, y_tr, y_te
 
 
-def gmean(y_true, y_pred):
+def gmean(y_true: ArrayLike, y_pred: ArrayLike) -> float:
     sens = recall_score(y_true, y_pred, pos_label=1)
     spec = recall_score(y_true, y_pred, pos_label=0)
     return float(np.sqrt(sens * spec))
 
 
-def metricas(y_true, y_pred, score):
+def metricas(y_true: ArrayLike, y_pred: ArrayLike, score: ArrayLike) -> dict[str, float]:
     tn, fp, fn, tp = confusion_matrix(y_true, y_pred, labels=[0, 1]).ravel()
     return {
         'Accuracy': accuracy_score(y_true, y_pred),
@@ -110,13 +115,13 @@ def metricas(y_true, y_pred, score):
     }
 
 
-def puntuacion(modelo, X):
+def puntuacion(modelo: Clasificador, X: Matriz) -> Vector:
     if hasattr(modelo, 'predict_proba'):
         return modelo.predict_proba(X)[:, 1]
     return modelo.decision_function(X)
 
 
-def modelos():
+def modelos() -> dict[str, Clasificador]:
     return {
         'LogReg (L2)': LogisticRegression(C=0.1, class_weight='balanced', max_iter=5000),
         'SVM (RBF)': SVC(
@@ -138,7 +143,9 @@ def modelos():
     }
 
 
-def validacion_cruzada(X, y, n_splits, n_repeats):
+def validacion_cruzada(
+    X: Matriz, y: Vector, n_splits: int, n_repeats: int
+) -> dict[str, dict[str, Any]]:
     cv = RepeatedStratifiedKFold(n_splits=n_splits, n_repeats=n_repeats, random_state=SEED)
     res = {}
     for nombre, base in modelos().items():
@@ -172,7 +179,7 @@ def validacion_cruzada(X, y, n_splits, n_repeats):
 # Espacios de busqueda de Optuna. Con optuna.trial.FixedTrial(best_params) la misma
 # funcion reconstruye el modelo ganador para entrenarlo sobre todo el entrenamiento.
 # ---------------------------------------------------------------------------
-def espacio(nombre, trial):
+def espacio(nombre: str, trial: optuna.trial.BaseTrial) -> Clasificador:
     if nombre == 'LogReg (L2)':
         return LogisticRegression(
             C=trial.suggest_float('C', 1e-3, 10, log=True), class_weight='balanced', max_iter=5000
@@ -207,10 +214,10 @@ def espacio(nombre, trial):
     raise ValueError(nombre)
 
 
-def optimizar(nombre, X, y, folds):
+def optimizar(nombre: str, X: Matriz, y: Vector, folds: Folds) -> optuna.Study:
     """Estudio de Optuna (TPE + poda por mediana) que maximiza el GMean medio de la CV interna."""
 
-    def objetivo(trial):
+    def objetivo(trial: optuna.Trial) -> float:
         modelo = espacio(nombre, trial)
         valores = []
         for paso, (tr, va) in enumerate(folds):
@@ -238,7 +245,7 @@ SERIE = ['#2a78d6', '#eb6834', '#1baf7a', '#eda100']  # orden categorico fijo
 TINTA, TINTA_2, REJILLA, EJE = '#0b0b0b', '#52514e', '#e6e5e1', '#b9b8b3'
 
 
-def estilo(fig):
+def estilo(fig: go.Figure) -> go.Figure:
     fig.update_layout(
         template='simple_white',
         paper_bgcolor='white',
@@ -254,12 +261,12 @@ def estilo(fig):
     return fig
 
 
-def guardar(fig, nombre, ancho, alto):
+def guardar(fig: go.Figure, nombre: str, ancho: int, alto: int) -> None:
     fig.write_html(nombre + '.html', include_plotlyjs='cdn')
     fig.write_image(nombre + '.png', width=ancho, height=alto, scale=3)
 
 
-def figura_cv(salida):
+def figura_cv(salida: dict[str, Any]) -> None:
     nombres = list(modelos())
     fig = make_subplots(
         rows=1,
@@ -307,7 +314,7 @@ def figura_cv(salida):
     guardar(fig, 'fig_cv_modelos', 640, 300)
 
 
-def figura_optuna(estudios):
+def figura_optuna(estudios: dict[str, optuna.Study]) -> None:
     fig = go.Figure()
     for k, (nombre, est) in enumerate(estudios.items()):
         hechos = [t for t in est.trials if t.state == optuna.trial.TrialState.COMPLETE]
@@ -324,7 +331,7 @@ def figura_optuna(estudios):
         )
         mejor, xs, ys = -np.inf, [], []
         for t in est.trials:
-            if t.state == optuna.trial.TrialState.COMPLETE:
+            if t.state == optuna.trial.TrialState.COMPLETE and t.value is not None:
                 mejor = max(mejor, t.value)
             if np.isfinite(mejor):
                 xs.append(t.number + 1)
@@ -346,7 +353,7 @@ def figura_optuna(estudios):
     guardar(fig, 'fig_optuna_cds29', 640, 290)
 
 
-def figura_roc(curvas):
+def figura_roc(curvas: dict[str, tuple[Vector, Vector, float]]) -> None:
     fig = go.Figure()
     fig.add_trace(
         go.Scatter(
@@ -393,7 +400,7 @@ def figura_roc(curvas):
 # ---------------------------------------------------------------------------
 # Programa principal
 # ---------------------------------------------------------------------------
-def main():
+def main() -> None:
     client = pymongo.MongoClient(CONNECTION)
     salida = {}
     config_cv = {'CDS16': (10, 5), 'CDS29': (5, 2)}  # (folds, repeticiones)

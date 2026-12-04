@@ -11,12 +11,14 @@ carga los datos de prueba y ejecuta las consultas-informe.
 """
 
 import os
+from collections.abc import Mapping, Sequence
 from datetime import datetime
+from typing import Any
 
 import pymongo
 from pymongo.errors import WriteError
 
-from documentos import BD, Dept, Emp, departamentos, empleados
+from documentos import BD, Dept, Emp, Fila, departamentos, empleados
 
 CONNECTION = os.environ.get('MONGO_URI', 'mongodb://adp:adp@127.0.0.1:27017/?authSource=admin')
 DB_NAME = 'empresa'
@@ -63,7 +65,7 @@ EMP_SCHEMA = {
 }
 
 
-def crear_colecciones(db: BD):
+def crear_colecciones(db: BD) -> None:
     """Colecciones dept y emp con validación estricta e índices sobre las referencias."""
     db.create_collection('dept', validator=DEPT_SCHEMA, validationLevel='strict')
     db.create_collection('emp', validator=EMP_SCHEMA, validationLevel='strict')
@@ -76,7 +78,7 @@ def crear_colecciones(db: BD):
 # ---------------------------------------------------------------------------
 # 2. CARGA DE DATOS DE PRUEBA
 # ---------------------------------------------------------------------------
-def d(s):
+def d(s: str) -> datetime:
     return datetime.strptime(s, '%Y-%m-%d')
 
 
@@ -111,7 +113,16 @@ EMPS_RAW = [
 ]
 
 
-def documento_emp(empno, ename, job, mgr, hd, sal, comm, deptno) -> Emp:
+def documento_emp(
+    empno: int,
+    ename: str,
+    job: str,
+    mgr: int | None,
+    hd: str,
+    sal: float,
+    comm: float | None,
+    deptno: int | None,
+) -> Emp:
     """Documento de un empleado: los atributos opcionales ausentes no se guardan."""
     doc: Emp = {'_id': empno, 'ename': ename, 'job': job, 'hiredate': d(hd), 'sal': sal}
     if comm is not None:
@@ -123,12 +134,12 @@ def documento_emp(empno, ename, job, mgr, hd, sal, comm, deptno) -> Emp:
     return doc
 
 
-def cargar_datos(db: BD):
+def cargar_datos(db: BD) -> None:
     departamentos(db).insert_many(DEPTS)
     empleados(db).insert_many([documento_emp(*fila) for fila in EMPS_RAW])
 
 
-def prueba_validacion(db: BD):
+def prueba_validacion(db: BD) -> tuple[str | None, str] | None:
     """Inserta un empleado con salario negativo y explica por qué lo rechaza el esquema."""
     try:
         empleados(db).insert_one(
@@ -146,7 +157,7 @@ def prueba_validacion(db: BD):
     return None
 
 
-def referencias_huerfanas(db: BD):
+def referencias_huerfanas(db: BD) -> tuple[list[int], list[int]]:
     """Integridad referencial (MongoDB no la impone): comprobación explícita."""
     ids_dept = set(departamentos(db).distinct('_id'))
     ids_emp = set(empleados(db).distinct('_id'))
@@ -164,13 +175,13 @@ def referencias_huerfanas(db: BD):
 # ---------------------------------------------------------------------------
 # 3. CONSULTAS - INFORMES
 # ---------------------------------------------------------------------------
-def titulo(t):
+def titulo(t: str) -> None:
     print('=' * 78)
     print(t)
     print('=' * 78)
 
 
-def tabla(filas, cols):
+def tabla(filas: Sequence[Fila], cols: Sequence[str]) -> None:
     anchos = [max(len(str(c)), *(len(str(f.get(c, ''))) for f in filas)) for c in cols]
     print('  '.join(str(c).ljust(a) for c, a in zip(cols, anchos, strict=True)))
     print('  '.join('-' * a for a in anchos))
@@ -179,7 +190,7 @@ def tabla(filas, cols):
     print()
 
 
-def concatenar(campo):
+def concatenar(campo: str | dict[str, Any]) -> dict[str, Any]:
     """Expresión que une las cadenas de un array con ', ' ($reduce)."""
     return {
         '$reduce': {
@@ -196,7 +207,7 @@ def concatenar(campo):
     }
 
 
-def q1(db: BD):
+def q1(db: BD) -> list[Fila]:
     """Q1. Listado de empleados con el nombre y la localidad de su departamento."""
     return list(
         empleados(db).aggregate(
@@ -227,7 +238,7 @@ def q1(db: BD):
     )
 
 
-def q2(db: BD):
+def q2(db: BD) -> list[Fila]:
     """Q2. Informe por departamento (incluye los departamentos vacíos)."""
     return list(
         departamentos(db).aggregate(
@@ -258,7 +269,7 @@ def q2(db: BD):
     )
 
 
-def q3(db: BD):
+def q3(db: BD) -> list[Fila]:
     """Q3. Empleados con su jefe directo (auto-referencia)."""
     return list(
         empleados(db).aggregate(
@@ -288,7 +299,7 @@ def q3(db: BD):
     )
 
 
-def q4(db: BD):
+def q4(db: BD) -> list[Fila]:
     """Q4. Número de subordinados directos de cada jefe."""
     return list(
         empleados(db).aggregate(
@@ -318,7 +329,7 @@ def q4(db: BD):
     )
 
 
-def q5(db: BD, ename='JONES'):
+def q5(db: BD, ename: str = 'JONES') -> list[Fila]:
     """Q5. Jerarquía completa bajo un jefe con $graphLookup (subordinados a cualquier nivel)."""
     return list(
         empleados(db).aggregate(
@@ -350,7 +361,7 @@ def q5(db: BD, ename='JONES'):
     )
 
 
-def q6(db: BD, ename='ADAMS'):
+def q6(db: BD, ename: str = 'ADAMS') -> list[Fila]:
     """Q6. Cadena de mando ascendente de un empleado, hasta el presidente."""
     return list(
         empleados(db).aggregate(
@@ -381,7 +392,7 @@ def q6(db: BD, ename='ADAMS'):
     )
 
 
-def q7(db: BD):
+def q7(db: BD) -> list[Fila]:
     """Q7. Empleados que ganan lo mismo o más que su jefe."""
     return list(
         empleados(db).aggregate(
@@ -410,7 +421,7 @@ def q7(db: BD):
     )
 
 
-def q8(db: BD):
+def q8(db: BD) -> list[Fila]:
     """Q8. Retribución total (sal + comm) de los vendedores."""
     vendedores = (
         empleados(db)
@@ -420,7 +431,7 @@ def q8(db: BD):
     return [{**r, 'total': r['sal'] + r.get('comm', 0)} for r in vendedores]
 
 
-def q9(db: BD):
+def q9(db: BD) -> list[Fila]:
     """Q9. Contrataciones por año y puesto."""
     return list(
         empleados(db).aggregate(
@@ -446,7 +457,7 @@ def q9(db: BD):
     )
 
 
-def q10(db: BD):
+def q10(db: BD) -> tuple[list[str], list[str], list[str]]:
     """Q10. Casos límite de las cardinalidades mínimas 0: sin departamento, sin jefe, vacíos."""
     sin_dept = [e['ename'] for e in empleados(db).find({'deptno': {'$exists': False}})]
     sin_jefe = [e['ename'] for e in empleados(db).find({'mgr': {'$exists': False}})]
@@ -469,19 +480,19 @@ def q10(db: BD):
     return sin_dept, sin_jefe, dept_vacios
 
 
-def q11(db: BD):
+def q11(db: BD) -> tuple[int, list[Fila]]:
     """Q11. Subida del 5 % a los CLERK de RESEARCH (updateMany con pipeline)."""
     res = empleados(db).update_many(
         {'deptno': 20, 'job': 'CLERK'},
         [{'$set': {'sal': {'$round': [{'$multiply': ['$sal', 1.05]}, 2]}}}],
     )
-    filas = list(
+    filas: list[Fila] = list(
         empleados(db).find({'deptno': 20, 'job': 'CLERK'}, {'_id': 0, 'ename': 1, 'sal': 1})
     )
     return res.modified_count, filas
 
 
-def etapa_indice(db: BD, filtro):
+def etapa_indice(db: BD, filtro: Mapping[str, Any]) -> tuple[str | None, str]:
     """Etapa del plan ganador de una búsqueda: IXSCAN (con su índice) si usa uno."""
     # explain() devuelve el plan de la consulta, no empleados: sobre la colección sin tipar
     stage = db['emp'].find(filtro).explain()['queryPlanner']['winningPlan']
@@ -492,7 +503,7 @@ def etapa_indice(db: BD, filtro):
     return stage.get('stage'), stage.get('indexName', '')
 
 
-def main(connection=CONNECTION, db_name=DB_NAME):
+def main(connection: str = CONNECTION, db_name: str = DB_NAME) -> None:
     client = pymongo.MongoClient(connection)
     client.drop_database(db_name)  # la práctica se puede repetir desde cero
     db = client[db_name]

@@ -25,7 +25,7 @@ dev = [
     "pytest>=9.2.0",
     "pytest-cov>=7.1.0",
     "ruff>=0.17.5",
-    "ty>=0.0.103",
+    "ty>=1.1.0",
 ]
 
 [tool.ruff]
@@ -35,16 +35,27 @@ target-version = "py314"
 extend-exclude = ["instrucciones", "**/screening_Mol-database-only_mongo_p.py"]
 
 [tool.ruff.lint]
-select = ["E", "W", "F", "I", "B", "UP", "NPY", "SIM", "C4"]
+select = ["E", "W", "F", "I", "B", "UP", "NPY", "SIM", "C4", "ANN"]
 # dict(...) es la forma habitual de pasar opciones a Plotly; y el formato con % se mantiene
 # porque reproduce exactamente las salidas *_salida.txt ya entregadas.
-ignore = ["C408", "UP031"]
+ignore = ["C408", "UP031", "ANN401"]  # ANN401: Any explícito (JSON de resultados, documentos sin esquema)
 
 [tool.ruff.format]
 quote-style = "single"
 
 [tool.ty.environment]
 python-version = "3.14"
+
+# El mismo perfil de ty en todos los proyectos con Python: sus reglas de serie y, además, estas.
+[tool.ty.rules]
+missing-type-argument = "error"          # list, dict, MongoClient… siempre con sus parámetros
+possibly-missing-attribute = "error"
+possibly-missing-import = "error"
+possibly-unresolved-reference = "error"
+disjoint-cast = "error"
+
+[tool.ty.terminal]
+error-on-warning = true
 
 [tool.ty.src]
 exclude = ["instrucciones", "**/screening_Mol-database-only_mongo_p.py"]

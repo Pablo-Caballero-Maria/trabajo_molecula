@@ -14,6 +14,7 @@ Uso: uv run python fase2_shap.py   (desde src/, despues de fase2_clasificacion.p
 """
 
 import json
+from collections.abc import Sequence
 from time import time
 
 import numpy as np
@@ -34,13 +35,14 @@ from fase2_clasificacion import (
     metricas,
     particion_holdout,
 )
+from tipos import Matriz, Vector
 
 MODELO = 'Random Forest'
 N_TOP = 15  # bits que se muestran en el grafico
 BIT_ON, BIT_OFF = '#6250d6', '#b9b8b3'  # bit encendido (subestructura presente) / apagado
 
 
-def enjambre(valores, n_bins=120, alto=0.4):
+def enjambre(valores: Vector, n_bins: int = 120, alto: float = 0.4) -> Vector:
     """Desplazamiento vertical de cada punto de una fila del beeswarm.
 
     Igual que shap.plots.beeswarm: los valores se agrupan en intervalos del eje x y los puntos
@@ -59,7 +61,9 @@ def enjambre(valores, n_bins=120, alto=0.4):
     return capa * alto / max(np.abs(capa).max(), 1.0)
 
 
-def figura_beeswarm(sv, X, nombres, ids, top):
+def figura_beeswarm(
+    sv: Matriz, X: Matriz, nombres: Vector, ids: Vector, top: Sequence[int] | Vector
+) -> None:
     fig = go.Figure()
     desplaz = {j: enjambre(sv[:, j]) for j in top}
     for valor, color, texto in [
@@ -100,7 +104,7 @@ def figura_beeswarm(sv, X, nombres, ids, top):
     guardar(fig, 'fig_shap_cds29', 640, 120 + 26 * len(top))
 
 
-def main():
+def main() -> None:
     with open('fase2_resultados.json') as fh:
         previos = json.load(fh)
     res_rf = previos['CDS29_holdout']['resultados'][MODELO]

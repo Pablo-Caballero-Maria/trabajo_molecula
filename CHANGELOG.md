@@ -7,6 +7,18 @@ repositorio.
 
 ## [Sin publicar]
 
+### Cambiado
+
+- **Tipos con ty 1.1 y el mismo perfil que los demás proyectos con Python**: `[tool.ty.rules]` añade a las reglas
+  de serie `missing-type-argument`, `possibly-missing-attribute`, `possibly-missing-import`,
+  `possibly-unresolved-reference` y `disjoint-cast`, y los avisos cuentan como errores. Ruff (`ANN`) exige anotar
+  todas las firmas: los scripts de las dos fases y los tests están anotados, con los alias `Matriz`, `Vector` y
+  `Folds` y el `Protocol` `Clasificador` de `src/tipos.py` para NumPy y scikit-learn, `Fila` para las filas de los
+  informes de la fase 1 y los `TypedDict` `Matrices` y `Representaciones` de la selección de características. Las
+  reglas nuevas encontraron una variable que solo existía tras el bucle de validación cruzada (`criterios`) y un
+  `cast` entre tipos incompatibles en el cribado, que ahora lee la agregación como `Collection[Similar]`. Las
+  salidas entregadas no cambian. CI muestra los diagnósticos de ty como anotaciones del *pull request*.
+
 ## [1.2.0] - 2026-11-22
 
 ### Añadido

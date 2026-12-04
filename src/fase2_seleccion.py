@@ -24,6 +24,7 @@ Uso: uv run python fase2_seleccion.py   (desde src/, despues de fase2_clasificac
 
 import json
 from time import time
+from typing import Any, TypedDict
 
 import numpy as np
 import optuna
@@ -31,9 +32,11 @@ import pandas as pd
 import plotly.graph_objects as go
 import pymongo
 from plotly.subplots import make_subplots
+from pymongo import MongoClient
 from rdkit import Chem, RDLogger
 from rdkit.Chem import Descriptors, MACCSkeys
 from rdkit.Chem import rdFingerprintGenerator as fpgen
+from sklearn.ensemble import RandomForestClassifier
 from sklearn.feature_selection import RFE, chi2, mutual_info_classif
 from sklearn.linear_model import LogisticRegression
 from sklearn.model_selection import StratifiedKFold
@@ -55,6 +58,7 @@ from fase2_clasificacion import (
     metricas,
     particion_holdout,
 )
+from tipos import Clasificador, Matriz, Vector
 
 # RDKit construye sus modulos en tiempo de ejecucion, asi que ty no ve estas dos funciones.
 RDLogger.DisableLog('rdApp.*')  # ty: ignore[missing-attribute]
@@ -69,10 +73,29 @@ N_VECINOS_SIM = 5  # vecinos mas similares que promedian las caracteristicas de 
 SERIE5 = [*SERIE, '#e87ba4']  # quinta ranura categorica (magenta) para los cinco criterios
 
 
+class Matrices(TypedDict):
+    """Las cuatro representaciones de las moléculas con las que se construyen los espacios."""
+
+    X: Matriz  # bits del fingerprint guardado en MongoDB
+    C: Matriz  # cuentas de cada subestructura de Morgan
+    D: Matriz  # descriptores fisico-quimicos
+    M: Matriz  # claves MACCS
+
+
+class Representaciones(Matrices):
+    """Las representaciones de las moléculas de una base, en el mismo orden (``ids``)."""
+
+    ids: Vector
+    nombres_bits: Vector
+    nombres_desc: Vector
+    y: Vector
+    bits_reproducidos: bool
+
+
 # ---------------------------------------------------------------------------
 # Representaciones moleculares (RDKit) a partir del SMILES de cada documento
 # ---------------------------------------------------------------------------
-def representaciones(client, db_name):
+def representaciones(client: MongoClient[dict[str, Any]], db_name: str) -> Representaciones:
     """Fingerprint binario de la BD y representaciones recalculadas con RDKit.
 
     Devuelve la matriz de bits almacenada en MongoDB (la misma que usa la fase 2), las cuentas
@@ -115,7 +138,7 @@ def representaciones(client, db_name):
 # ---------------------------------------------------------------------------
 # Ingenieria de caracteristicas: transformaciones ajustadas solo con el entrenamiento
 # ---------------------------------------------------------------------------
-def cuantiles(Da, Db):
+def cuantiles(Da: Matriz, Db: Matriz) -> tuple[Matriz, Matriz]:
     """Descriptores a rango uniforme [0, 1]; los ausentes toman la mediana del entrenamiento.
 
     Los descriptores tienen escalas y colas muy distintas (masas, logP, cuentas de anillos),
@@ -127,7 +150,7 @@ def cuantiles(Da, Db):
     return transformador.transform(Da), transformador.transform(Db)
 
 
-def tanimoto(A, B):
+def tanimoto(A: Matriz, B: Matriz) -> Matriz:
     """Matriz de coeficientes de Tanimoto entre las filas de A y las de B."""
     A, B = A.astype(np.float32), B.astype(np.float32)
     interseccion = A @ B.T
@@ -135,7 +158,7 @@ def tanimoto(A, B):
     return interseccion / np.maximum(union, 1.0)
 
 
-def caracteristicas_similitud(Xa, ya, Xb, es_entrenamiento):
+def caracteristicas_similitud(Xa: Matriz, ya: Vector, Xb: Matriz, es_entrenamiento: bool) -> Matriz:
     """Cinco variables derivadas de la similitud con las moleculas de entrenamiento.
 
     Llevan el principio de similitud de Johnson y Maggiora a variables explicitas: para cada
@@ -154,7 +177,7 @@ def caracteristicas_similitud(Xa, ya, Xb, es_entrenamiento):
     return np.column_stack(columnas)
 
 
-def nombres_similitud():
+def nombres_similitud() -> list[str]:
     return [
         'SimMaxActivas',
         'SimTop%dActivas' % N_VECINOS_SIM,
@@ -167,7 +190,9 @@ def nombres_similitud():
 # ---------------------------------------------------------------------------
 # Seleccion de caracteristicas: tres familias de criterios sobre los 1024 bits
 # ---------------------------------------------------------------------------
-def rankings(Xa, ya, modelo_rf, modelo_lr):
+def rankings(
+    Xa: Matriz, ya: Vector, modelo_rf: RandomForestClassifier, modelo_lr: LogisticRegression
+) -> tuple[dict[str, Vector], int]:
     """Ordenaciones de los bits de mejor a peor segun cada criterio.
 
     Filtrado univariante (chi cuadrado e informacion mutua), seleccion embebida (importancia
@@ -191,13 +216,13 @@ def rankings(Xa, ya, modelo_rf, modelo_lr):
     return orden, int((l1.coef_ != 0).sum())
 
 
-def filtro_frecuencia(Xa):
+def filtro_frecuencia(Xa: Matriz) -> Vector:
     """Bits presentes en al menos FRECUENCIA_MIN de las moleculas de entrenamiento."""
     frecuencia = Xa.mean(axis=0)
     return np.flatnonzero(frecuencia >= FRECUENCIA_MIN)
 
 
-def filtro_redundancia(Xa, candidatos):
+def filtro_redundancia(Xa: Matriz, candidatos: Vector) -> Vector:
     """De cada grupo de bits con |r| > CORR_MAX se conserva solo el primero."""
     R = np.nan_to_num(np.corrcoef(Xa[:, candidatos].T.astype(np.float32)))
     conservados = []
@@ -213,7 +238,9 @@ def filtro_redundancia(Xa, candidatos):
 BASE = 'Base: 1024 bits'
 
 
-def construir_espacios(datos, a, v, ya):
+def construir_espacios(
+    datos: Matrices, a: Vector, v: Vector, ya: Vector
+) -> dict[str, tuple[Matriz, Matriz]]:
     """Diccionario nombre -> (matriz de entrenamiento, matriz de validacion).
 
     Incluye los espacios de ingenieria (representaciones alternativas y uniones) y los dos
@@ -254,7 +281,11 @@ def construir_espacios(datos, a, v, ya):
 # ---------------------------------------------------------------------------
 # Figuras
 # ---------------------------------------------------------------------------
-def figura_seleccion(curvas, base_cv, criterios):
+def figura_seleccion(
+    curvas: dict[tuple[str, str, int], tuple[float, float]],
+    base_cv: dict[str, tuple[float, float]],
+    criterios: list[str],
+) -> None:
     """Un panel por modelo: GMean en validacion cruzada frente al numero de bits."""
     fig = make_subplots(
         rows=1,
@@ -316,7 +347,9 @@ def figura_seleccion(curvas, base_cv, criterios):
     guardar(fig, 'fig_seleccion_cds29', 760, 330)
 
 
-def figura_ingenieria(gm, nombres, dimensiones):
+def figura_ingenieria(
+    gm: dict[tuple[str, str], tuple[float, float]], nombres: list[str], dimensiones: dict[str, int]
+) -> None:
     """Puntos con barra de error: GMean de cada espacio de caracteristicas y modelo."""
     fig = go.Figure()
     for k, modelo in enumerate(MODELOS):
@@ -353,13 +386,19 @@ def figura_ingenieria(gm, nombres, dimensiones):
 # ---------------------------------------------------------------------------
 # Programa principal
 # ---------------------------------------------------------------------------
-def main():
+def main() -> None:
     with open('fase2_resultados.json') as fh:
         previos = json.load(fh)['CDS29_holdout']['resultados']
     params = {m: previos[m]['best_params'] for m in MODELOS}
 
-    def modelo(nombre):
+    def modelo(nombre: str) -> Clasificador:
         return espacio(nombre, optuna.trial.FixedTrial(params[nombre]))
+
+    def modelos_ranking() -> tuple[RandomForestClassifier, LogisticRegression]:
+        """Los dos modelos de MODELOS, con su clase de scikit-learn (rankings usa sus atributos)."""
+        rf, lr = modelo(MODELOS[0]), modelo(MODELOS[1])
+        assert isinstance(rf, RandomForestClassifier) and isinstance(lr, LogisticRegression)
+        return rf, lr
 
     client = pymongo.MongoClient(CONNECTION)
     t0 = time()
@@ -398,7 +437,7 @@ def main():
         ya, yv = y[a], y[v]
         Xa, Xv = datos['X'][a], datos['X'][v]
 
-        orden, n_l1 = rankings(Xa, ya, modelo(MODELOS[0]), modelo(MODELOS[1]))
+        orden, n_l1 = rankings(Xa, ya, *modelos_ranking())
         l1_no_nulos.append(n_l1)
         for criterio, indices in orden.items():
             elegidos.setdefault(criterio, []).append(indices[: min(KS)].tolist())
@@ -418,7 +457,7 @@ def main():
                 )
         print('  particion %d/%d completada (%.0f s)' % (k + 1, N_FOLDS, time() - t_fold))
 
-    criterios = list(orden)
+    criterios = list(elegidos)  # los criterios de rankings, en su orden
 
     # --- Resultados de la seleccion -------------------------------------------------------
     curva = {c: (float(np.mean(g)), float(np.std(g, ddof=1))) for c, g in curvas.items()}
@@ -460,7 +499,7 @@ def main():
     # --- Test: base, mejor seleccion y mejor espacio ---------------------------------------
     print('\n## Test reservado (%d moleculas)' % len(y_te))
     Xa_full, Xv_full = datos['X'][i_tr], datos['X'][i_te]
-    orden_full, _ = rankings(Xa_full, y_tr, modelo(MODELOS[0]), modelo(MODELOS[1]))
+    orden_full, _ = rankings(Xa_full, y_tr, *modelos_ranking())
     espacios_full = construir_espacios(datos, i_tr, i_te, y_tr)
     test = {}
     for nombre in MODELOS:

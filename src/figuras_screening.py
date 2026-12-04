@@ -10,6 +10,7 @@ Uso: python3 figuras_screening.py
 """
 
 import json
+from typing import Any
 
 import plotly.graph_objects as go
 from plotly.subplots import make_subplots
@@ -18,7 +19,7 @@ SERIE = ['#2a78d6', '#eb6834']  # CDS16, CDS29 (mismos colores que la fase 2)
 TINTA, TINTA_2, REJILLA, EJE = '#0b0b0b', '#52514e', '#e6e5e1', '#b9b8b3'
 
 
-def figura(res):
+def figura(res: list[dict[str, Any]]) -> go.Figure:
     """Figura de dos paneles a partir del resumen de screening_ampliado.py."""
     fig = make_subplots(
         rows=1,
@@ -107,7 +108,7 @@ def figura(res):
     return fig
 
 
-def main(entrada='screening_resultados.json'):
+def main(entrada: str = 'screening_resultados.json') -> None:
     with open(entrada) as fh:
         fig = figura(json.load(fh))
     fig.write_html('fig_screening.html', include_plotlyjs='cdn')

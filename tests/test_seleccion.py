@@ -1,16 +1,20 @@
 """Fase 2: selección e ingeniería de características (fase2_seleccion.py)."""
 
+from typing import Any
+
 import numpy as np
 import pytest
 from conftest import resultados
+from pymongo import MongoClient
 from sklearn.ensemble import RandomForestClassifier
 from sklearn.linear_model import LogisticRegression
 
 import fase2_seleccion as fs
+from tipos import Matriz, Vector
 
 
 @pytest.fixture(scope='module')
-def datos():
+def datos() -> tuple[Matriz, Vector]:
     rng = np.random.default_rng(2)
     y = (rng.random(120) < 0.3).astype(int)
     X = (rng.random((120, 32)) < 0.15).astype(np.uint8)
@@ -19,14 +23,14 @@ def datos():
     return X, y
 
 
-def test_tanimoto():
+def test_tanimoto() -> None:
     A = np.array([[1, 1, 1, 0], [0, 0, 0, 0]], dtype=np.uint8)
     B = np.array([[1, 1, 0, 0], [1, 1, 1, 0]], dtype=np.uint8)
     S = fs.tanimoto(A, B)
     np.testing.assert_allclose(S, [[2 / 3, 1.0], [0.0, 0.0]])
 
 
-def test_caracteristicas_similitud(datos):
+def test_caracteristicas_similitud(datos: tuple[Matriz, Vector]) -> None:
     X, y = datos
     S = fs.caracteristicas_similitud(X, y, X, es_entrenamiento=True)
     assert S.shape == (len(X), 5) == (len(X), len(fs.nombres_similitud()))
@@ -38,7 +42,7 @@ def test_caracteristicas_similitud(datos):
     assert np.all(np.maximum(S_diag[con_bits, 0], S_diag[con_bits, 2]) == pytest.approx(1.0))
 
 
-def test_cuantiles_imputa_con_la_mediana_del_entrenamiento():
+def test_cuantiles_imputa_con_la_mediana_del_entrenamiento() -> None:
     rng = np.random.default_rng(3)
     Da = rng.lognormal(size=(300, 3))
     Db = rng.lognormal(size=(50, 3))
@@ -49,7 +53,7 @@ def test_cuantiles_imputa_con_la_mediana_del_entrenamiento():
     assert Tb[0, 1] == pytest.approx(0.5, abs=0.02)  # la mediana cae en el cuantil 0,5
 
 
-def test_filtros_de_frecuencia_y_redundancia(datos):
+def test_filtros_de_frecuencia_y_redundancia(datos: tuple[Matriz, Vector]) -> None:
     X, _ = datos
     X = X.copy()
     X[:, 5] = 0  # un bit que nunca aparece
@@ -60,7 +64,7 @@ def test_filtros_de_frecuencia_y_redundancia(datos):
     assert 2 not in no_redundantes  # duplicado de 1: se conserva solo el primero
 
 
-def test_rankings_son_permutaciones_completas(datos):
+def test_rankings_son_permutaciones_completas(datos: tuple[Matriz, Vector]) -> None:
     X, y = datos
     rf = RandomForestClassifier(n_estimators=30, random_state=0)
     lr = LogisticRegression(C=1.0, class_weight='balanced', max_iter=2000)
@@ -78,11 +82,11 @@ def test_rankings_son_permutaciones_completas(datos):
     assert 0 < n_l1 <= X.shape[1]
 
 
-def test_construir_espacios(datos):
+def test_construir_espacios(datos: tuple[Matriz, Vector]) -> None:
     X, y = datos
     rng = np.random.default_rng(4)
     a, v = np.arange(90), np.arange(90, 120)
-    completos = {
+    completos: fs.Matrices = {
         'X': X,
         'C': X.astype(np.int16) * 2,
         'D': rng.normal(size=(len(X), 6)),
@@ -97,13 +101,15 @@ def test_construir_espacios(datos):
     assert espacios['Bits + similitud'][0].shape[1] == X.shape[1] + 5
 
 
-def test_los_resultados_entregados_confirman_la_seleccion():
+def test_los_resultados_entregados_confirman_la_seleccion() -> None:
     res = resultados('seleccion_resultados.json')
     assert res, 'seleccion_resultados.json no debe estar vacío'
 
 
 @pytest.mark.mongo
-def test_rdkit_reproduce_los_fingerprints_de_la_bd(mongo_client, bases_moleculares):
+def test_rdkit_reproduce_los_fingerprints_de_la_bd(
+    mongo_client: MongoClient[dict[str, Any]], bases_moleculares: dict[str, str]
+) -> None:
     datos = fs.representaciones(mongo_client, bases_moleculares['CDS16'])
     n = len(datos['y'])
     assert n == 82

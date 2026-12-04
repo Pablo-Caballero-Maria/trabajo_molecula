@@ -67,6 +67,9 @@ class FrecuenciaBit(TypedDict):
     count: int
 
 
+#: Una fila de un informe: el resultado de una consulta con proyección ($project, find con campos).
+type Fila = Mapping[str, Any]
+
 #: Una base de datos de MongoDB (sus documentos sin tipar: cada colección se tipa al pedirla).
 type BD = Database[dict[str, Any]]
 

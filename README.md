@@ -256,6 +256,8 @@ filtros dejan pasar el 72 % y la ventaja desaparece.
 src/
   documentos.py                           Esquema tipado: el TypedDict de cada colección y sus
                                           Collection[...] (dept, emp, molecules, mfp_counts)
+  tipos.py                                Tipos de la fase 2: Matriz, Vector y el Protocol
+                                          Clasificador (lo que se usa de scikit-learn)
   fase1_emp_dept.py                       Fase 1: colecciones, validación, carga e informes
   fase2_clasificacion.py                  Fase 2: fingerprints, CV, Optuna, test y figuras
   fase2_ruido_outliers.py                 Fase 2: CV de combinaciones ruido × outliers
@@ -354,6 +356,11 @@ uv run ty check
 
 Se excluyen `instrucciones/` y la copia de `screening_Mol-database-only_mongo_p.py`, que se conservan tal
 como los facilitó la asignatura.
+
+ty (1.1) usa el mismo perfil que los demás proyectos con Python: sus reglas de serie más `missing-type-argument`,
+`possibly-missing-attribute`, `possibly-missing-import`, `possibly-unresolved-reference` y `disjoint-cast`, con los
+avisos como errores. Ruff (`ANN`) exige anotar todas las firmas, también las de los tests; las matrices de NumPy y
+los modelos de scikit-learn (que no publica tipos) se anotan con los alias y el `Protocol` de `src/tipos.py`.
 
 Cada *push* y *pull request* pasa por [GitHub Actions](https://github.com/Pablo-Caballero-Maria/trabajo_molecula/actions):
 

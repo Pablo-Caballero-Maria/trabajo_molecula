@@ -4,48 +4,52 @@ resultados de fase1/fase2/screening. Autor: Pablo Caballero Maria."""
 
 import html
 import json
+from collections.abc import Iterable, Sequence
 from pathlib import Path
+from typing import Any
 
 with open('fase2_resultados.json') as fh:
     R2 = json.load(fh)
 with open('screening_resultados.json') as fh:
     SCR = json.load(fh)
 
-P = []
+P: list[str] = []
 
 
-def w(s):
+def w(s: str) -> None:
     P.append(s)
 
 
-def h(t, n=2):
+def h(t: str, n: int = 2) -> None:
     w('<h%d>%s</h%d>' % (n, t, n))
 
 
-def p(t):
+def p(t: str) -> None:
     w('<p>%s</p>' % t)
 
 
-def ul(items):
+def ul(items: Iterable[str]) -> None:
     w('<ul>' + ''.join('<li>%s</li>' % i for i in items) + '</ul>')
 
 
-def ol(items):
+def ol(items: Iterable[str]) -> None:
     w('<ol>' + ''.join('<li>%s</li>' % i for i in items) + '</ol>')
 
 
-def pre(t):
+def pre(t: str) -> None:
     w(
         '<p><span style="font-family:\'Courier New\'">%s</span></p>'
         % html.escape(t).replace('\n', '<br>').replace(' ', '&nbsp;')
     )
 
 
-def code(t):
+def code(t: str) -> str:
     return '<span style="font-family:\'Courier New\'">%s</span>' % html.escape(t)
 
 
-def table(headers, rows, caption=None):
+def table(
+    headers: Sequence[object], rows: Iterable[Sequence[object]], caption: str | None = None
+) -> None:
     w('<table border="1" cellspacing="0" cellpadding="4" style="border-collapse:collapse">')
     w('<tr>' + ''.join('<td><b>%s</b></td>' % c for c in headers) + '</tr>')
     for r in rows:
@@ -58,7 +62,7 @@ def table(headers, rows, caption=None):
 MET = ['Accuracy', 'BalAcc', 'Sensitivity', 'Specificity', 'GMean', 'Kappa', 'MCC', 'F1', 'AUROC']
 
 
-def tabla_cv(db):
+def tabla_cv(db: str) -> tuple[list[str], list[list[str]]]:
     d = R2[db]['resultados']
     rows = []
     for nombre, r in d.items():
@@ -69,7 +73,7 @@ def tabla_cv(db):
     return ['Modelo'] + MET + ['t (s)'], rows
 
 
-def mejor(db, metrica='GMean'):
+def mejor(db: str, metrica: str = 'GMean') -> tuple[str, dict[str, Any]]:
     d = R2[db]['resultados']
     return max(d.items(), key=lambda kv: kv[1]['media'][metrica])
 
@@ -269,7 +273,7 @@ p(
 F1 = Path('fase1_salida.txt').read_text()
 
 
-def bloque_q(clave):
+def bloque_q(clave: str) -> str:
     """Devuelve la salida impresa por el script fase1 para la consulta indicada."""
     i = F1.index(clave)
     j = F1.index('=' * 78, i)  # fin de la cabecera de la consulta

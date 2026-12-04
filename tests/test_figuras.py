@@ -6,6 +6,7 @@ hace falta Chrome para exportar los PNG.
 
 import numpy as np
 import optuna
+import plotly.graph_objects as go
 import pytest
 from conftest import resultados
 
@@ -16,12 +17,15 @@ import fase2_shap as fsh
 FASE2 = resultados('fase2_resultados.json')
 SELECCION = resultados('seleccion_resultados.json')
 
+#: Las figuras que se habrían guardado: nombre -> (figura, ancho, alto).
+type Guardadas = dict[str, tuple[go.Figure, int, int]]
+
 
 @pytest.fixture
-def guardadas(monkeypatch):
-    figuras = {}
+def guardadas(monkeypatch: pytest.MonkeyPatch) -> Guardadas:
+    figuras: Guardadas = {}
 
-    def guardar(fig, nombre, ancho, alto):
+    def guardar(fig: go.Figure, nombre: str, ancho: int, alto: int) -> None:
         figuras[nombre] = (fig, ancho, alto)
 
     for modulo in (f2, fs, fsh):
@@ -29,7 +33,7 @@ def guardadas(monkeypatch):
     return figuras
 
 
-def test_figura_cv(guardadas):
+def test_figura_cv(guardadas: Guardadas) -> None:
     f2.figura_cv({base: FASE2[base] for base in ('CDS16', 'CDS29')})
     fig, ancho, alto = guardadas['fig_cv_modelos']
     assert (ancho, alto) == (640, 300)
@@ -38,7 +42,7 @@ def test_figura_cv(guardadas):
     assert fig.data[0].x[rf] == pytest.approx(0.881, abs=5e-4)  # CDS16, GMean del Random Forest
 
 
-def test_figura_optuna(guardadas):
+def test_figura_optuna(guardadas: Guardadas) -> None:
     estudios = {}
     for nombre, res in FASE2['CDS29_holdout']['resultados'].items():
         estudio = optuna.create_study(direction='maximize')
@@ -59,7 +63,7 @@ def test_figura_optuna(guardadas):
         assert list(traza.y) == sorted(traza.y)
 
 
-def test_figura_roc(guardadas):
+def test_figura_roc(guardadas: Guardadas) -> None:
     curvas = {'A': (np.array([0, 0.5, 1]), np.array([0, 0.8, 1]), 0.65)}
     f2.figura_roc(curvas)
     fig = guardadas['fig_roc_cds29'][0]
@@ -67,7 +71,7 @@ def test_figura_roc(guardadas):
     assert fig.layout.yaxis.scaleanchor == 'x'
 
 
-def test_figura_seleccion(guardadas):
+def test_figura_seleccion(guardadas: Guardadas) -> None:
     curvas = {}
     for clave, valor in SELECCION['seleccion'].items():
         modelo, criterio, bits = clave.split(' | ')
@@ -82,7 +86,7 @@ def test_figura_seleccion(guardadas):
     assert 'Los 1024 bits: 0.625' in textos
 
 
-def test_figura_ingenieria(guardadas):
+def test_figura_ingenieria(guardadas: Guardadas) -> None:
     gm, dimensiones, nombres = {}, {}, []
     for clave, valor in SELECCION['ingenieria'].items():
         modelo, nombre = clave.split(' | ')
@@ -97,7 +101,7 @@ def test_figura_ingenieria(guardadas):
     assert max(lr.x) == pytest.approx(gm[('LogReg (L2)', 'Bits + similitud')][0])  # la mejor
 
 
-def test_figura_beeswarm(guardadas):
+def test_figura_beeswarm(guardadas: Guardadas) -> None:
     rng = np.random.default_rng(0)
     X = (rng.random((50, 6)) < 0.4).astype(np.uint8)
     sv = rng.normal(size=(50, 6)) * X

@@ -11,12 +11,13 @@ Autor: Pablo Caballero Maria
 
 import json
 import os
+from collections.abc import Sequence
 from time import time
-from typing import cast
+from typing import Any
 
 import pymongo
 
-from documentos import BD, Similar, frecuencias, moleculas
+from documentos import BD, Similar, coleccion, frecuencias, moleculas
 
 CONNECTION = os.environ.get('MONGO_URI', 'mongodb://adp:adp@127.0.0.1:27017/?authSource=admin')
 BASES = ['CDS16', 'CDS29']
@@ -69,7 +70,7 @@ QFP = [
 ]
 
 
-def bits_requeridos(db: BD, qfp, qmin):
+def bits_requeridos(db: BD, qfp: list[int], qmin: int) -> list[int]:
     """Los qn - qmin + 1 bits de la consulta menos frecuentes en la coleccion (mfp_counts).
 
     Una molecula con Tanimoto >= T comparte al menos qmin bits con la consulta, asi que tiene
@@ -84,7 +85,7 @@ def bits_requeridos(db: BD, qfp, qmin):
     ]
 
 
-def candidatos(db: BD, qfp, qmin, qmax):
+def candidatos(db: BD, qfp: list[int], qmin: int, qmax: int) -> int:
     """Moleculas que superan los dos filtros previos y en las que se calcula el Tanimoto."""
     return moleculas(db).count_documents(
         {
@@ -94,7 +95,9 @@ def candidatos(db: BD, qfp, qmin, qmax):
     )
 
 
-def similares_agregacion(db: BD, qfp, threshold):
+def similares_agregacion(
+    db: BD, qfp: list[int], threshold: float
+) -> tuple[list[Similar], int, int, int]:
     """Pipeline del ejemplo de la asignatura: count bounds + required bits + Tanimoto."""
     qn = len(qfp)
     qmin = int(qn * threshold)
@@ -122,12 +125,12 @@ def similares_agregacion(db: BD, qfp, threshold):
         {'$match': {'tanimoto': {'$gte': threshold}}},
         {'$sort': {'tanimoto': -1}},
     ]
-    # El $project deja _id, tanimoto, smiles y class: documentos Similar, no Molecula
-    similares = cast('list[Similar]', list(moleculas(db).aggregate(pipeline)))
+    # El $project deja _id, tanimoto, smiles y class: el resultado son documentos Similar
+    similares = list(coleccion(db, 'molecules', Similar).aggregate(pipeline))
     return similares, len(reqbits), qmin, qmax
 
 
-def similares_fuerza_bruta(db: BD, qfp, threshold):
+def similares_fuerza_bruta(db: BD, qfp: list[int], threshold: float) -> list[Similar]:
     """Recorrido completo de la coleccion, sin filtros previos: referencia de correccion."""
     q = set(qfp)
     res: list[Similar] = []
@@ -141,7 +144,11 @@ def similares_fuerza_bruta(db: BD, qfp, threshold):
     return res
 
 
-def main(connection=CONNECTION, bases=BASES, salida='screening_resultados.json'):
+def main(
+    connection: str = CONNECTION,
+    bases: Sequence[str] = BASES,
+    salida: str = 'screening_resultados.json',
+) -> list[dict[str, Any]]:
     client = pymongo.MongoClient(connection)
     resumen = []
     print('Molecula de consulta:', QMOL, '| bits a 1:', len(QFP), '\n')

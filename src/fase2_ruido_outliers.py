@@ -14,7 +14,9 @@ Uso: uv run python fase2_ruido_outliers.py   (desde src/, despues de fase2_clasi
 """
 
 import json
+from collections.abc import Callable
 from time import time
+from typing import Any
 
 import numpy as np
 import optuna
@@ -40,6 +42,7 @@ from fase2_clasificacion import (
     metricas,
     particion_holdout,
 )
+from tipos import Clasificador, Matriz, Vector
 
 MODELO = 'Random Forest'
 N_FOLDS = 5
@@ -58,21 +61,26 @@ FONDO = [[0.0, '#9ec5f4'], [0.5, '#f0efec'], [1.0, '#f1a4a3']]  # mismos polos, 
 # Inyeccion de ruido: cada metodo genera una copia ruidosa del entrenamiento que se anade
 # a los datos originales (aumento de datos), con las mismas etiquetas.
 # ---------------------------------------------------------------------------
-def ruido_gaussiano(X, rng):
+def ruido_gaussiano(X: Matriz, rng: np.random.Generator) -> Matriz:
     return X + rng.normal(0.0, SIGMA, X.shape).astype(np.float32)
 
 
-def ruido_volteo(X, rng):
+def ruido_volteo(X: Matriz, rng: np.random.Generator) -> Matriz:
     """Ruido de sal y pimienta: cada bit se invierte con probabilidad P_VOLTEO."""
     return np.where(rng.random(X.shape) < P_VOLTEO, 1 - X, X)
 
 
-def ruido_enmascarado(X, rng):
+def ruido_enmascarado(X: Matriz, rng: np.random.Generator) -> Matriz:
     """Ruido de enmascaramiento: se apagan bits encendidos (subestructuras no detectadas)."""
     return X * (rng.random(X.shape) >= P_MASCARA)
 
 
-RUIDOS = {
+#: Un método de ruido: devuelve una copia ruidosa de las moléculas.
+type Ruido = Callable[[Matriz, np.random.Generator], Matriz]
+#: Un detector de outliers: devuelve la máscara de outliers de las moléculas.
+type Detector = Callable[[Matriz], Vector]
+
+RUIDOS: dict[str, Ruido | None] = {
     'Sin ruido': None,
     'Gaussiano (σ = %.2f)' % SIGMA: ruido_gaussiano,
     'Volteo de bits (p = %.3f)' % P_VOLTEO: ruido_volteo,
@@ -84,7 +92,7 @@ RUIDOS = {
 # Eliminacion de outliers: cada detector devuelve la mascara de outliers de una clase.
 # Se aplica a cada clase por separado para no vaciar la clase minoritaria (activas).
 # ---------------------------------------------------------------------------
-def distancias_jaccard(X):
+def distancias_jaccard(X: Matriz) -> Matriz:
     """Matriz de distancias de Jaccard (1 - Tanimoto) entre fingerprints binarios."""
     Z = X.astype(np.float32)
     inter = Z @ Z.T
@@ -92,26 +100,26 @@ def distancias_jaccard(X):
     return 1.0 - inter / np.maximum(n[:, None] + n[None, :] - inter, 1.0)
 
 
-def outliers_iforest(X):
+def outliers_iforest(X: Matriz) -> Vector:
     detector = IsolationForest(
         n_estimators=200, contamination=CONTAMINACION, random_state=SEED, n_jobs=-1
     )
     return detector.fit_predict(X) == -1
 
 
-def outliers_lof(X):
+def outliers_lof(X: Matriz) -> Vector:
     detector = LocalOutlierFactor(n_neighbors=20, metric='precomputed', contamination=CONTAMINACION)
     return detector.fit_predict(distancias_jaccard(X)) == -1
 
 
-OUTLIERS = {
+OUTLIERS: dict[str, Detector | None] = {
     'Sin eliminar outliers': None,
     'Isolation Forest': outliers_iforest,
     'LOF (Jaccard)': outliers_lof,
 }
 
 
-def conservadas(detector, X, y):
+def conservadas(detector: Detector | None, X: Matriz, y: Vector) -> Vector:
     """Mascara de las moleculas de entrenamiento que sobreviven al detector."""
     mascara = np.ones(len(y), dtype=bool)
     if detector is not None:
@@ -121,7 +129,9 @@ def conservadas(detector, X, y):
     return mascara
 
 
-def aumentar(ruido, X, y, rng):
+def aumentar(
+    ruido: Ruido | None, X: Matriz, y: Vector, rng: np.random.Generator
+) -> tuple[Matriz, Vector]:
     if ruido is None:
         return X, y
     return np.vstack([X, ruido(X, rng)]), np.concatenate([y, y])
@@ -130,7 +140,12 @@ def aumentar(ruido, X, y, rng):
 # ---------------------------------------------------------------------------
 # Figura
 # ---------------------------------------------------------------------------
-def figura_fronteras(fig_datos, resumen, var, rejilla):
+def figura_fronteras(
+    fig_datos: dict[tuple[str, str], dict[str, Any]],
+    resumen: dict[tuple[str, str], dict[str, Any]],
+    var: Vector,
+    rejilla: tuple[Vector, Vector],
+) -> None:
     filas, columnas = list(RUIDOS), list(OUTLIERS)
     gx, gy = rejilla
     fig = make_subplots(
@@ -247,11 +262,11 @@ def figura_fronteras(fig_datos, resumen, var, rejilla):
 # ---------------------------------------------------------------------------
 # Programa principal
 # ---------------------------------------------------------------------------
-def main():
+def main() -> None:
     with open('fase2_resultados.json') as fh:
         params = json.load(fh)['CDS29_holdout']['resultados'][MODELO]['best_params']
 
-    def modelo():
+    def modelo() -> Clasificador:
         return espacio(MODELO, optuna.trial.FixedTrial(params))
 
     client = pymongo.MongoClient(CONNECTION)
