@@ -18,6 +18,8 @@ repositorio.
   reglas nuevas encontraron una variable que solo existía tras el bucle de validación cruzada (`criterios`) y un
   `cast` entre tipos incompatibles en el cribado, que ahora lee la agregación como `Collection[Similar]`. Las
   salidas entregadas no cambian. CI muestra los diagnósticos de ty como anotaciones del *pull request*.
+- La memoria (entorno de trabajo: funciones anotadas y 77 tests; tabla 11 con `documentos.py` y `tipos.py`), su
+  PDF y DOCX en `entregables/` y el zip de la entrega, que ahora lleva el código actual con esos dos módulos.
 
 ## [1.2.0] - 2026-11-22
 
